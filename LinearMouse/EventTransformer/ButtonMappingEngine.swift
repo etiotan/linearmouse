@@ -174,6 +174,13 @@ struct ButtonMappingEngine {
         var pressAction: PressAction?
         var blocksImpulses: Bool
         var locksPointer: Bool
+        /// Set after a swipe commits so further swipes can fire while the
+        /// trigger stays held. One action per continuous motion burst.
+        var swipe: Mapping.SwipeActions?
+        var swipeDeltaX = 0.0
+        var swipeDeltaY = 0.0
+        var lastSwipeMotionAt: UInt64 = 0
+        var awaitingSwipePause = true
     }
 
     private let mappings: [Mapping]
@@ -580,9 +587,17 @@ struct ButtonMappingEngine {
             return output
         }
 
-        if let button,
-           let active = activeCaptures.first(where: { $0.remainingButtons.contains(button) }) {
+        if let index = activeCaptures.firstIndex(where: { active in
+            button.map { active.remainingButtons.contains($0) } ?? (active.swipe != nil)
+        }) {
+            let active = activeCaptures[index]
             output.consumesEvent = true
+            if active.swipe != nil {
+                if let action = continueSwipe(at: index, deltaX: deltaX, deltaY: deltaY, timestamp: timestamp) {
+                    output.actions.append(action)
+                }
+                return output
+            }
             switch active.pressAction?.behavior {
             case .repeat, .hold:
                 output.pointerHandling = .forwardAsMovement
@@ -628,7 +643,7 @@ struct ButtonMappingEngine {
         output.actions.append(action)
         output.discardsBufferedEvents = true
         session.commitment = .statefulAction
-        commit(session)
+        commit(session, swipeAt: timestamp)
         return output
     }
 
@@ -932,7 +947,7 @@ struct ButtonMappingEngine {
         if let direction = swipeDirection(deltaX: session.deltaX, deltaY: session.deltaY),
            let action = configuredAction(swipeAction(in: session, direction: direction)) {
             session.commitment = .statefulAction
-            commit(session)
+            commit(session, swipeAt: timestamp)
             return .init(
                 actions: [action],
                 discardsBufferedEvents: true,
@@ -990,7 +1005,44 @@ struct ButtonMappingEngine {
     }
 
     private func swipeAction(in session: Session, direction: SwipeDirection) -> Action? {
-        guard let swipe = session.resolution?.candidate.mapping.outcomes?.swipe else {
+        swipeAction(session.resolution?.candidate.mapping.outcomes?.swipe, direction: direction)
+    }
+
+    /// A pause this long between motion events ends a flick, so the next
+    /// motion while the trigger is still held can fire another swipe.
+    private static let swipePauseNanoseconds: UInt64 = 150_000_000
+
+    private mutating func continueSwipe(
+        at index: Int,
+        deltaX: Double,
+        deltaY: Double,
+        timestamp: UInt64
+    ) -> Action? {
+        var active = activeCaptures[index]
+        defer { activeCaptures[index] = active }
+
+        if timestamp &- active.lastSwipeMotionAt > Self.swipePauseNanoseconds {
+            active.awaitingSwipePause = false
+            active.swipeDeltaX = 0
+            active.swipeDeltaY = 0
+        }
+        active.lastSwipeMotionAt = timestamp
+        guard !active.awaitingSwipePause else {
+            return nil
+        }
+
+        active.swipeDeltaX += deltaX
+        active.swipeDeltaY += deltaY
+        guard let direction = swipeDirection(deltaX: active.swipeDeltaX, deltaY: active.swipeDeltaY),
+              let action = configuredAction(swipeAction(active.swipe, direction: direction)) else {
+            return nil
+        }
+        active.awaitingSwipePause = true
+        return action
+    }
+
+    private func swipeAction(_ swipe: Mapping.SwipeActions?, direction: SwipeDirection) -> Action? {
+        guard let swipe else {
             return nil
         }
         switch direction {
@@ -1095,7 +1147,8 @@ struct ButtonMappingEngine {
         pressAction: PressAction? = nil,
         blocksImpulses: Bool = true,
         additionalHeldButtons: Set<Button> = [],
-        locksPointer: Bool? = nil
+        locksPointer: Bool? = nil,
+        swipeAt: UInt64? = nil
     ) {
         let trigger = session.resolution?.candidate.trigger
         let buttons = (trigger?.statefulButtons ?? session.capturedButtons).union(additionalHeldButtons)
@@ -1103,7 +1156,7 @@ struct ButtonMappingEngine {
             .union(trigger?.whileHeld ?? [])
             .union(additionalHeldButtons)
             .subtracting((trigger?.chordButtons ?? []).subtracting(additionalHeldButtons))
-        let active = ActiveCapture(
+        var active = ActiveCapture(
             buttons: buttons,
             remainingButtons: buttons.union(session.capturedButtons).intersection(pressedButtons),
             heldButtons: heldButtons,
@@ -1111,6 +1164,10 @@ struct ButtonMappingEngine {
             blocksImpulses: blocksImpulses,
             locksPointer: locksPointer ?? self.locksPointer(in: session)
         )
+        if let swipeAt {
+            active.swipe = session.resolution?.candidate.mapping.outcomes?.swipe
+            active.lastSwipeMotionAt = swipeAt
+        }
         retainedHeldButtons.subtract(active.remainingButtons)
         if !retainHeldButtons(from: active) {
             activeCaptures.append(active)

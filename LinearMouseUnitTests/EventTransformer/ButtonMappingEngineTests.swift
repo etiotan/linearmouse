@@ -24,6 +24,23 @@ final class ButtonMappingEngineTests: XCTestCase {
         XCTAssertTrue(engine.buttonUp(.mouse(1), modifierFlags: [], at: ms(20)).consumesEvent)
     }
 
+    func testRepeatedSwipesWhileHeldFireOncePerFlick() {
+        for button in [Button.mouse(3), nil] {
+            var engine = ButtonMappingEngine(
+                mappings: [buttonMapping(3, short: shortAction, swipe: .init(down: chordAction))]
+            )
+            _ = engine.buttonDown(.mouse(3), modifierFlags: [], at: 0)
+            XCTAssertEqual(engine.pointerMoved(for: button, deltaX: 0, deltaY: 50, at: ms(10)).actions, [chordAction])
+            // The rest of the same flick does not fire again.
+            XCTAssertTrue(engine.pointerMoved(for: button, deltaX: 0, deltaY: 80, at: ms(20)).actions.isEmpty)
+            // After a pause, a second flick fires again.
+            XCTAssertTrue(engine.pointerMoved(for: button, deltaX: 0, deltaY: 30, at: ms(300)).actions.isEmpty)
+            XCTAssertEqual(engine.pointerMoved(for: button, deltaX: 0, deltaY: 30, at: ms(310)).actions, [chordAction])
+            // Releasing does not also fire the short press.
+            XCTAssertTrue(engine.buttonUp(.mouse(3), modifierFlags: [], at: ms(400)).actions.isEmpty)
+        }
+    }
+
     func testConfiguredThresholdChangesWhenSwipeCommits() {
         for threshold in [20.0, 100.0] {
             var engine = ButtonMappingEngine(
