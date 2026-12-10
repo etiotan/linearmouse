@@ -620,9 +620,52 @@ extension ButtonActionExecutor {
             postScrollEvent(direction: .right, distance: distance)
 
         case let .arg1(.keyPress(keys)):
+            if isTabSwitchPastEdge(keys) {
+                return
+            }
             try keySimulator.press(keys: keys, tap: .cgSessionEventTap)
             keySimulator.reset()
         }
+    }
+
+    /// ⌃Tab and ⌃⇧Tab wrap around in browsers. Skip them when the front window's
+    /// tab bar shows the selected tab is already at that end.
+    private func isTabSwitchPastEdge(_ keys: [Key]) -> Bool {
+        guard keys.contains(.tab), keys.contains(.control),
+              let app = NSWorkspace.shared.frontmostApplication,
+              let window = axValue(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedWindowAttribute)
+        else {
+            return false
+        }
+        guard let (tabs, selected) = findTabs(in: window as! AXUIElement, depth: 12) else {
+            return false
+        }
+        return keys.contains(.shift) ? selected == 0 : selected == tabs.count - 1
+    }
+
+    /// Finds the first element whose children are tabs (radio buttons) with exactly one selected.
+    private func findTabs(in element: AXUIElement, depth: Int) -> ([AXUIElement], Int)? {
+        let role = axValue(element, kAXRoleAttribute) as? String
+        guard depth > 0, role != "AXWebArea",
+              let children = axValue(element, kAXChildrenAttribute) as? [AXUIElement] else {
+            return nil
+        }
+        let tabs = children.filter { axValue($0, kAXRoleAttribute) as? String == kAXRadioButtonRole }
+        let selected = tabs.indices.filter { axValue(tabs[$0], kAXValueAttribute) as? Int == 1 }
+        if tabs.count > 1, selected.count == 1 {
+            return (tabs, selected[0])
+        }
+        for child in children {
+            if let found = findTabs(in: child, depth: depth - 1) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func axValue(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
     }
 
     private func postMouseButtonAction(
