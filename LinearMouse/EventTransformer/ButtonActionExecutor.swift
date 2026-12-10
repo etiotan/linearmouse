@@ -541,10 +541,10 @@ extension ButtonActionExecutor {
             postSystemDefinedKey(.brightnessDown)
 
         case .arg0(.mediaVolumeUp):
-            postSystemDefinedKey(.soundUp)
+            postFineVolumeKey(.soundUp)
 
         case .arg0(.mediaVolumeDown):
-            postSystemDefinedKey(.soundDown)
+            postFineVolumeKey(.soundDown)
 
         case .arg0(.mediaMute):
             postSystemDefinedKey(.mute)
@@ -638,6 +638,24 @@ extension ButtonActionExecutor {
         }
 
         postClickEvent(mouseButton: mouseButton)
+    }
+
+    /// Option+Shift makes macOS change volume in quarter steps (64 levels).
+    private func postFineVolumeKey(_ key: SystemDefinedKey) {
+        for keyDown in [true, false] {
+            let state = keyDown ? NX_KEYDOWN : NX_KEYUP
+            NSEvent.otherEvent(
+                with: .systemDefined,
+                location: .zero,
+                modifierFlags: [.option, .shift],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
+                data1: Int(key.rawValue) << 16 | Int(state) << 8,
+                data2: -1
+            )?.cgEvent?.post(tap: .cghidEventTap)
+        }
     }
 
     private func postScrollEvent(horizontal: Int32, vertical: Int32) {

@@ -41,6 +41,24 @@ final class ButtonMappingEngineTests: XCTestCase {
         }
     }
 
+    func testVolumeSwipesStepContinuouslyWhileHeld() {
+        let down: Action = .arg0(.mediaVolumeDown)
+        let up: Action = .arg0(.mediaVolumeUp)
+        var engine = ButtonMappingEngine(
+            mappings: [buttonMapping(3, short: shortAction, swipe: .init(down: chordAction, left: down, right: up))]
+        )
+        _ = engine.buttonDown(.mouse(3), modifierFlags: [], at: 0)
+        XCTAssertTrue(engine.pointerMoved(for: .mouse(3), deltaX: 7, deltaY: 0, at: ms(10)).actions.isEmpty)
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: 1, deltaY: 0, at: ms(20)).actions, [up])
+        // Keeps stepping without a pause, in either direction.
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: 8, deltaY: 0, at: ms(30)).actions, [up])
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: -8, deltaY: 0, at: ms(40)).actions, [down])
+        // Non-repeating swipes still need the full threshold.
+        XCTAssertTrue(engine.pointerMoved(for: .mouse(3), deltaX: 0, deltaY: 30, at: ms(50)).actions.isEmpty)
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: 0, deltaY: 20, at: ms(60)).actions, [chordAction])
+        XCTAssertTrue(engine.buttonUp(.mouse(3), modifierFlags: [], at: ms(100)).actions.isEmpty)
+    }
+
     func testConfiguredThresholdChangesWhenSwipeCommits() {
         for threshold in [20.0, 100.0] {
             var engine = ButtonMappingEngine(

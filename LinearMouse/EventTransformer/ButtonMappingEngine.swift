@@ -635,15 +635,18 @@ struct ButtonMappingEngine {
         self.session = session
 
         guard session.resolution != nil,
-              let direction = swipeDirection(deltaX: session.deltaX, deltaY: session.deltaY),
-              let action = configuredAction(swipeAction(in: session, direction: direction)) else {
+              let match = matchSwipe(
+                  session.resolution?.candidate.mapping.outcomes?.swipe,
+                  deltaX: session.deltaX,
+                  deltaY: session.deltaY
+              ) else {
             return output
         }
 
-        output.actions.append(action)
+        output.actions.append(match.action)
         output.discardsBufferedEvents = true
         session.commitment = .statefulAction
-        commit(session, swipeAt: timestamp)
+        commit(session, swipeAt: timestamp, swipeRepeats: match.repeats)
         return output
     }
 
@@ -1033,12 +1036,58 @@ struct ButtonMappingEngine {
 
         active.swipeDeltaX += deltaX
         active.swipeDeltaY += deltaY
-        guard let direction = swipeDirection(deltaX: active.swipeDeltaX, deltaY: active.swipeDeltaY),
-              let action = configuredAction(swipeAction(active.swipe, direction: direction)) else {
+        guard let match = matchSwipe(active.swipe, deltaX: active.swipeDeltaX, deltaY: active.swipeDeltaY) else {
             return nil
         }
-        active.awaitingSwipePause = true
-        return action
+        active.swipeDeltaX = 0
+        active.swipeDeltaY = 0
+        active.awaitingSwipePause = !match.repeats
+        return match.action
+    }
+
+    /// Volume and brightness swipes step every few pixels while the pointer
+    /// keeps moving; other swipes need the full threshold and fire once.
+    private static let repeatingSwipeStep = 15.0
+    /// Volume moves in quarter steps, so it needs less motion per step.
+    private static let volumeSwipeStep = 8.0
+
+    private static func step(for action: Action) -> Double {
+        switch action {
+        case .arg0(.mediaVolumeUp), .arg0(.mediaVolumeDown):
+            return volumeSwipeStep
+        default:
+            return repeatingSwipeStep
+        }
+    }
+
+    private static func repeats(_ action: Action) -> Bool {
+        switch action {
+        case .arg0(.mediaVolumeUp), .arg0(.mediaVolumeDown),
+             .arg0(.displayBrightnessUp), .arg0(.displayBrightnessDown):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func matchSwipe(
+        _ swipe: Mapping.SwipeActions?,
+        deltaX: Double,
+        deltaY: Double
+    ) -> (action: Action, repeats: Bool)? {
+        let distance = max(abs(deltaX), abs(deltaY))
+        let direction: SwipeDirection = abs(deltaX) > abs(deltaY)
+            ? (deltaX > 0 ? .right : .left)
+            : (deltaY > 0 ? .down : .up)
+        if let action = configuredAction(swipeAction(swipe, direction: direction)),
+           Self.repeats(action), distance >= Self.step(for: action) {
+            return (action, true)
+        }
+        guard let direction = swipeDirection(deltaX: deltaX, deltaY: deltaY),
+              let action = configuredAction(swipeAction(swipe, direction: direction)) else {
+            return nil
+        }
+        return (action, false)
     }
 
     private func swipeAction(_ swipe: Mapping.SwipeActions?, direction: SwipeDirection) -> Action? {
@@ -1148,7 +1197,8 @@ struct ButtonMappingEngine {
         blocksImpulses: Bool = true,
         additionalHeldButtons: Set<Button> = [],
         locksPointer: Bool? = nil,
-        swipeAt: UInt64? = nil
+        swipeAt: UInt64? = nil,
+        swipeRepeats: Bool = false
     ) {
         let trigger = session.resolution?.candidate.trigger
         let buttons = (trigger?.statefulButtons ?? session.capturedButtons).union(additionalHeldButtons)
@@ -1167,6 +1217,7 @@ struct ButtonMappingEngine {
         if let swipeAt {
             active.swipe = session.resolution?.candidate.mapping.outcomes?.swipe
             active.lastSwipeMotionAt = swipeAt
+            active.awaitingSwipePause = !swipeRepeats
         }
         retainedHeldButtons.subtract(active.remainingButtons)
         if !retainHeldButtons(from: active) {
