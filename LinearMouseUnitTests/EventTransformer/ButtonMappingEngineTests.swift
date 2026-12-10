@@ -59,6 +59,22 @@ final class ButtonMappingEngineTests: XCTestCase {
         XCTAssertTrue(engine.buttonUp(.mouse(3), modifierFlags: [], at: ms(100)).actions.isEmpty)
     }
 
+    func testTabShortcutSwipesStepButOtherShortcutsFireOncePerFlick() {
+        let nextTab: Action = .arg1(.keyPress([.control, .tab]))
+        let closeTab: Action = .arg1(.keyPress([.command, .w]))
+        var engine = ButtonMappingEngine(
+            mappings: [buttonMapping(3, short: shortAction, swipe: .init(down: closeTab, right: nextTab))]
+        )
+        _ = engine.buttonDown(.mouse(3), modifierFlags: [], at: 0)
+        XCTAssertTrue(engine.pointerMoved(for: .mouse(3), deltaX: 49, deltaY: 0, at: ms(5)).actions.isEmpty)
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: 1, deltaY: 0, at: ms(10)).actions, [nextTab])
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: 50, deltaY: 0, at: ms(20)).actions, [nextTab])
+        XCTAssertTrue(engine.pointerMoved(for: .mouse(3), deltaX: 0, deltaY: 30, at: ms(30)).actions.isEmpty)
+        XCTAssertEqual(engine.pointerMoved(for: .mouse(3), deltaX: 0, deltaY: 30, at: ms(40)).actions, [closeTab])
+        // The rest of the same flick does not close another tab.
+        XCTAssertTrue(engine.pointerMoved(for: .mouse(3), deltaX: 0, deltaY: 60, at: ms(50)).actions.isEmpty)
+    }
+
     func testConfiguredThresholdChangesWhenSwipeCommits() {
         for threshold in [20.0, 100.0] {
             var engine = ButtonMappingEngine(

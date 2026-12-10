@@ -1050,21 +1050,28 @@ struct ButtonMappingEngine {
     private static let repeatingSwipeStep = 15.0
     /// Volume moves in quarter steps, so it needs less motion per step.
     private static let volumeSwipeStep = 8.0
+    private static let tabSwipeStep = 50.0
 
     private static func step(for action: Action) -> Double {
         switch action {
         case .arg0(.mediaVolumeUp), .arg0(.mediaVolumeDown):
             return volumeSwipeStep
+        case .arg1(.keyPress):
+            return tabSwipeStep
         default:
             return repeatingSwipeStep
         }
     }
 
+    /// Shortcuts that include Tab (such as Control+Tab) switch tabs or
+    /// windows, so they step with motion like volume does.
     private static func repeats(_ action: Action) -> Bool {
         switch action {
         case .arg0(.mediaVolumeUp), .arg0(.mediaVolumeDown),
              .arg0(.displayBrightnessUp), .arg0(.displayBrightnessDown):
             return true
+        case let .arg1(.keyPress(keys)):
+            return keys.contains(.tab)
         default:
             return false
         }
@@ -1079,9 +1086,8 @@ struct ButtonMappingEngine {
         let direction: SwipeDirection = abs(deltaX) > abs(deltaY)
             ? (deltaX > 0 ? .right : .left)
             : (deltaY > 0 ? .down : .up)
-        if let action = configuredAction(swipeAction(swipe, direction: direction)),
-           Self.repeats(action), distance >= Self.step(for: action) {
-            return (action, true)
+        if let action = configuredAction(swipeAction(swipe, direction: direction)), Self.repeats(action) {
+            return distance >= Self.step(for: action) ? (action, true) : nil
         }
         guard let direction = swipeDirection(deltaX: deltaX, deltaY: deltaY),
               let action = configuredAction(swipeAction(swipe, direction: direction)) else {
